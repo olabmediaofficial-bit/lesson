@@ -2058,7 +2058,7 @@ function openTheoryToolsInNewTab(source = "room", toolId = "") {
   url.searchParams.set("theory", student.id);
   if (toolId) url.searchParams.set("theoryTool", toolId);
   else url.searchParams.delete("theoryTool");
-  window.open(url.href, "_blank");
+  window.open(url.href, "_blank", "popup=yes,width=1320,height=920,resizable=yes,scrollbars=yes");
 }
 
 function scoreBookResources(block) {
@@ -4094,7 +4094,7 @@ function fillDiatonicSection(section) {
   const type = DIATONIC_TYPES[activeDiatonicType] ? activeDiatonicType : "major";
   const rows = student.theoryPractice.diatonic.tables[type];
   DIATONIC_TYPES[type].keys.forEach((key) => {
-    fillEmptyTheoryValues(rows[key][section], diatonicAnswers(type, key)[section]);
+    rows[key][section] = [...diatonicAnswers(type, key)[section]];
   });
   renderDiatonicPractice();
   renderTheoryWorkbooks();
@@ -4126,6 +4126,21 @@ function clearDiatonicSection(section) {
   const type = DIATONIC_TYPES[activeDiatonicType] ? activeDiatonicType : "major";
   Object.values(student.theoryPractice.diatonic.tables[type]).forEach((row) => {
     row[section] = Array(8).fill("");
+  });
+  renderDiatonicPractice();
+  renderTheoryWorkbooks();
+  persistTheoryPractice(student);
+}
+
+function clearAllDiatonicSections() {
+  if (publicShareMode) return;
+  const student = theoryToolStudent();
+  if (!student) return;
+  student.theoryPractice = normalizeTheoryPractice(student.theoryPractice);
+  const type = DIATONIC_TYPES[activeDiatonicType] ? activeDiatonicType : "major";
+  Object.values(student.theoryPractice.diatonic.tables[type]).forEach((row) => {
+    row.scale = Array(8).fill("");
+    row.chords = Array(8).fill("");
   });
   renderDiatonicPractice();
   renderTheoryWorkbooks();
@@ -8174,6 +8189,11 @@ document.addEventListener("click", (event) => {
     return;
   }
 
+  if (event.target.closest("[data-clear-diatonic-all]")) {
+    clearAllDiatonicSections();
+    return;
+  }
+
   const clearDiatonic = event.target.closest("[data-clear-diatonic-section]");
   if (clearDiatonic) {
     clearDiatonicSection(clearDiatonic.dataset.clearDiatonicSection);
@@ -10466,7 +10486,10 @@ els.theoryToolMenu?.addEventListener("dragend", () => {
   draggedTheoryToolId = "";
   els.theoryToolMenu.querySelectorAll(".dragging, .drag-over").forEach((node) => node.classList.remove("dragging", "drag-over"));
 });
-els.closeTheoryTools?.addEventListener("click", () => els.theoryToolsDialog.close());
+els.closeTheoryTools?.addEventListener("click", () => {
+  if (document.body.classList.contains("theory-standalone")) window.close();
+  else els.theoryToolsDialog.close();
+});
 els.fillTheoryAnswers?.addEventListener("click", fillCurrentTheoryAnswers);
 els.saveTheoryDiatonic?.addEventListener("click", () => persistTheoryPractice(theoryToolStudent()));
 els.usefulSiteForm?.addEventListener("submit", addUsefulSite);
@@ -10581,6 +10604,7 @@ async function init() {
   const roomFromUrl = query.get("room");
   const theoryStudentFromUrl = query.get("theory");
   const theoryToolFromUrl = query.get("theoryTool") || "";
+  if (theoryStudentFromUrl) document.body.classList.add("theory-standalone");
 
   if (roomFromUrl) {
     publicShareMode = true;
