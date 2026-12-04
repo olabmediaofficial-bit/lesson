@@ -534,6 +534,7 @@ let editingLessonId = "";
 let publicShareInitialized = false;
 let publicShareMode = false;
 let migratedPracticeDuplicateCount = 0;
+let migratedDuplicateScoreCount = 0;
 let shareOrigin = "";
 let saveQueue = Promise.resolve();
 let imageViewer = {
@@ -1583,6 +1584,76 @@ function uniqueResources(resources = []) {
   });
 }
 
+function scoreResourceKey(resource) {
+  const name = resourceLabel(resource).trim().normalize("NFC").toLowerCase();
+  const href = resourceHref(resource).trim();
+  if (resource && typeof resource === "object" && name) return `file:${name}:${String(resource.type || resourceType(resource)).toLowerCase()}`;
+  return `href:${href}`;
+}
+
+function uniqueScoreResources(resources = []) {
+  const seen = new Set();
+  return resources.filter((resource) => {
+    const key = scoreResourceKey(resource);
+    if (!resourceHref(resource) || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function mergeScoreMarkupEntries(first = {}, second = {}) {
+  const actions = [...(first.actions || []), ...(second.actions || [])];
+  const seen = new Set();
+  return {
+    ...first,
+    ...second,
+    actions: actions.filter((action) => {
+      const key = action?.id || JSON.stringify(action);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    }),
+  };
+}
+
+function deduplicateScoresPreservingMarkups(data) {
+  let removed = 0;
+  (data.blocks || []).forEach((block) => {
+    const scores = Array.isArray(block?.scores) ? block.scores.filter(Boolean) : [];
+    if (scores.length < 2) return;
+    const keyToIndex = new Map();
+    const oldToNew = [];
+    const unique = [];
+    scores.forEach((score, oldIndex) => {
+      const key = scoreResourceKey(score);
+      if (!keyToIndex.has(key)) {
+        keyToIndex.set(key, unique.length);
+        unique.push(score);
+      } else {
+        removed += 1;
+      }
+      oldToNew[oldIndex] = keyToIndex.get(key);
+    });
+    if (unique.length === scores.length) return;
+    block.scores = unique;
+    (data.students || []).forEach((student) => {
+      (student.lessons || []).forEach((lesson) => {
+        const saved = lesson.scoreMarkups?.[block.id];
+        if (!saved || typeof saved !== "object") return;
+        const remapped = {};
+        Object.entries(saved).forEach(([oldIndexText, markup]) => {
+          const oldIndex = Number(oldIndexText);
+          const newIndex = Number.isInteger(oldIndex) && oldToNew[oldIndex] != null ? oldToNew[oldIndex] : oldIndex;
+          const key = String(newIndex);
+          remapped[key] = mergeScoreMarkupEntries(remapped[key], markup);
+        });
+        lesson.scoreMarkups[block.id] = remapped;
+      });
+    });
+  });
+  return removed;
+}
+
 function mergePracticeBlockRecords(primary, secondary) {
   const primaryPractice = normalizePractice(primary.practice);
   const secondaryPractice = normalizePractice(secondary.practice);
@@ -1719,6 +1790,7 @@ function migrateState(data) {
   data.customRhythms = Array.isArray(data.customRhythms) ? data.customRhythms.map(normalizeCustomRhythm) : [];
   data.customLicks = Array.isArray(data.customLicks) ? data.customLicks.map(normalizeCustomLick) : [];
   data.scoreBooks = Array.isArray(data.scoreBooks) ? data.scoreBooks.map(normalizeScoreBook) : [];
+  migratedDuplicateScoreCount = deduplicateScoresPreservingMarkups(data);
   data.blocks = data.blocks.map((block) => ({
     ...block,
     tags: stripLegacyCurriculumTags(block.tags || []),
@@ -1973,6 +2045,20 @@ function openTheoryToolsDialog(source = "room", toolId = "") {
   renderDiatonicPractice();
   renderTheoryWorkbooks();
   els.theoryToolsDialog?.showModal();
+}
+
+function openTheoryToolsInNewTab(source = "room", toolId = "") {
+  const student = publicShareMode
+    ? state.students[0]
+    : source === "share"
+      ? state.students.find((item) => item.id === activeShareStudentId)
+      : getActiveStudent();
+  if (!student) return;
+  const url = new URL(location.href);
+  url.searchParams.set("theory", student.id);
+  if (toolId) url.searchParams.set("theoryTool", toolId);
+  else url.searchParams.delete("theoryTool");
+  window.open(url.href, "_blank");
 }
 
 function scoreBookResources(block) {
@@ -2519,8 +2605,8 @@ function normalizeResources(block) {
 }
 
 function normalizeScores(block) {
-  if (Array.isArray(block?.scores)) return block.scores.filter(Boolean);
-  return normalizeResources(block || {}).filter((resource) => resourceType(resource) === "image");
+  if (Array.isArray(block?.scores)) return uniqueScoreResources(block.scores.filter(Boolean));
+  return uniqueScoreResources(normalizeResources(block || {}).filter((resource) => resourceType(resource) === "image"));
 }
 
 function sameResource(left, right) {
@@ -3961,6 +4047,12 @@ const THEORY_DIATONIC_ANSWERS = {
   harmonicMinor: { intervals: [0, 2, 3, 5, 7, 8, 11, 12], qualities: ["m", "dim", "aug", "m", "", "", "dim", "m"] },
   melodicMinor: { intervals: [0, 2, 3, 5, 7, 9, 11, 12], qualities: ["m", "m", "aug", "", "", "dim", "dim", "m"] },
 };
+const THEORY_DIATONIC_SEVENTH_QUALITIES = {
+  major: ["M7", "m7", "m7", "M7", "7", "m7", "m7(b5)", "M7"],
+  naturalMinor: ["m7", "m7(b5)", "M7", "m7", "m7", "M7", "7", "m7"],
+  harmonicMinor: ["mM7", "m7(b5)", "M7(#5)", "m7", "7", "M7", "dim7", "mM7"],
+  melodicMinor: ["mM7", "m7", "M7(#5)", "7", "7", "m7(b5)", "m7(b5)", "mM7"],
+};
 
 function theoryKeyRoot(key) {
   return String(key || "").match(/[A-G](?:#|b)?/)?.[0] || "C";
@@ -4009,6 +4101,23 @@ function fillDiatonicSection(section) {
   persistTheoryPractice(student);
 }
 
+function fillDiatonicSevenths() {
+  if (publicShareMode) return;
+  const student = theoryToolStudent();
+  if (!student) return;
+  student.theoryPractice = normalizeTheoryPractice(student.theoryPractice);
+  const type = DIATONIC_TYPES[activeDiatonicType] ? activeDiatonicType : "major";
+  const rows = student.theoryPractice.diatonic.tables[type];
+  const qualities = THEORY_DIATONIC_SEVENTH_QUALITIES[type];
+  DIATONIC_TYPES[type].keys.forEach((key) => {
+    const scale = theorySpellScale(theoryKeyRoot(key), THEORY_DIATONIC_ANSWERS[type].intervals);
+    rows[key].chords = scale.map((note, index) => `${note}${qualities[index]}`);
+  });
+  renderDiatonicPractice();
+  renderTheoryWorkbooks();
+  persistTheoryPractice(student);
+}
+
 function clearDiatonicSection(section) {
   if (publicShareMode || !["scale", "chords"].includes(section)) return;
   const student = theoryToolStudent();
@@ -4035,9 +4144,7 @@ function fillCurrentTheoryAnswers() {
     openPitches.forEach((openPitch, stringIndex) => {
       Array.from({ length: 13 }, (_, fret) => {
         const index = stringIndex * 13 + fret;
-        if (!String(practice.fretboard.cells[index] || "").trim()) {
-          practice.fretboard.cells[index] = THEORY_NOTE_NAMES_SHARP[(openPitch + fret) % 12];
-        }
+        practice.fretboard.cells[index] = THEORY_NOTE_NAMES_SHARP[(openPitch + fret) % 12];
       });
     });
     fillEmptyTheoryValues(practice.fretboard.scaleNames, ["C", "D", "E", "F", "G", "A", "B"]);
@@ -8004,7 +8111,7 @@ document.addEventListener("click", (event) => {
   }
   const lessonTheory = event.target.closest("[data-open-lesson-theory]");
   if (lessonTheory) {
-    openTheoryToolsDialog(publicShareMode ? "share" : "room", lessonTheory.dataset.openLessonTheory);
+    openTheoryToolsInNewTab(publicShareMode ? "share" : "room", lessonTheory.dataset.openLessonTheory);
     return;
   }
   const fretShift = event.target.closest("[data-theory-fret-shift]");
@@ -8059,6 +8166,11 @@ document.addEventListener("click", (event) => {
   const fillDiatonic = event.target.closest("[data-fill-diatonic-section]");
   if (fillDiatonic) {
     fillDiatonicSection(fillDiatonic.dataset.fillDiatonicSection);
+    return;
+  }
+
+  if (event.target.closest("[data-fill-diatonic-sevenths]")) {
+    fillDiatonicSevenths();
     return;
   }
 
@@ -9881,7 +9993,7 @@ $("#materialForm").addEventListener("submit", async (event) => {
         leftHand: existing?.practice?.leftHand || "",
         technique: existing?.practice?.technique || "",
       },
-      scores: [...scoreLinkResources, ...keptScoreResources, ...scoreFileResources],
+      scores: uniqueScoreResources([...scoreLinkResources, ...keptScoreResources, ...scoreFileResources]),
       resources: [...linkResources, ...keptFileResources, ...fileResources],
     };
 
@@ -10230,7 +10342,7 @@ document.querySelectorAll("[data-open-useful-sites]").forEach((button) => {
 });
 els.closeUsefulSites?.addEventListener("click", () => els.usefulSitesDialog.close());
 document.querySelectorAll("[data-open-theory-tools]").forEach((button) => {
-  button.addEventListener("click", () => openTheoryToolsDialog(button.dataset.openTheoryTools));
+  button.addEventListener("click", () => openTheoryToolsInNewTab(button.dataset.openTheoryTools));
 });
 document.querySelectorAll("[data-open-score-books]").forEach((button) => {
   button.addEventListener("click", () => openScoreBooksDialog(button.dataset.openScoreBooks));
@@ -10465,7 +10577,10 @@ window.addEventListener("keydown", (event) => {
 
 async function init() {
   await loadServerInfo();
-  const roomFromUrl = new URLSearchParams(location.search).get("room");
+  const query = new URLSearchParams(location.search);
+  const roomFromUrl = query.get("room");
+  const theoryStudentFromUrl = query.get("theory");
+  const theoryToolFromUrl = query.get("theoryTool") || "";
 
   if (roomFromUrl) {
     publicShareMode = true;
@@ -10476,6 +10591,7 @@ async function init() {
       activeStudentId = roomFromUrl;
       activeShareStudentId = roomFromUrl;
       switchView("share");
+      if (theoryStudentFromUrl) openTheoryToolsDialog("share", theoryToolFromUrl);
     } catch (error) {
       console.error(error);
       switchView("share");
@@ -10496,12 +10612,14 @@ async function init() {
   showAppShell();
   state = await loadPersistentState();
   activeStudentId = state.students[0]?.id || "";
+  if (theoryStudentFromUrl && state.students.some((student) => student.id === theoryStudentFromUrl)) activeStudentId = theoryStudentFromUrl;
   activeShareStudentId = activeStudentId;
   render();
-  if (migratedPracticeDuplicateCount) {
+  if (theoryStudentFromUrl) openTheoryToolsDialog("room", theoryToolFromUrl);
+  if (migratedPracticeDuplicateCount || migratedDuplicateScoreCount) {
     saveStateInBackground(
       { mode: "overwrite" },
-      `중복 실습곡 ${migratedPracticeDuplicateCount}개를 정리했습니다.`,
+      `중복 실습곡 ${migratedPracticeDuplicateCount}개와 중복 악보 ${migratedDuplicateScoreCount}개를 정리했습니다.`,
     );
   }
 }
