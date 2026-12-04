@@ -3519,8 +3519,10 @@ textarea {
 
 .theory-tool-tab-item {
   display: inline-flex;
+  flex: 0 0 auto;
   align-items: center;
   gap: 2px;
+  min-width: max-content;
   padding-right: 3px;
   border: 1px solid transparent;
   border-radius: 7px;
@@ -3546,6 +3548,7 @@ textarea {
 }
 
 .theory-tool-menu button {
+  flex: 0 0 auto;
   min-height: 34px;
   padding: 0 13px;
   border: 1px solid transparent;
@@ -3553,6 +3556,7 @@ textarea {
   background: transparent;
   color: var(--muted);
   font-weight: 900;
+  white-space: nowrap;
 }
 
 .theory-tool-menu button.active {
@@ -4149,6 +4153,8 @@ textarea {
   .theory-tool-menu {
     flex-wrap: nowrap;
     overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-gutter: stable;
   }
 
   .theory-tool-menu button {
