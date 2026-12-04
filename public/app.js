@@ -5983,7 +5983,7 @@ function renderBlockRhythmDictionary(block, { editable = false, studentId = "", 
             `,
           )
           .join("")}
-        ${missing.map((id) => `<span class="missing-chord">${escapeHTML(id)}</span>`).join("")}
+        ${missing.map(() => `<span class="missing-chord">리듬표를 불러오지 못했습니다.</span>`).join("")}
       </div>
     </details>
   `;

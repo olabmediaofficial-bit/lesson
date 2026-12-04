@@ -24,7 +24,14 @@ export async function onRequest(context) {
     state.blocks.filter((block) => block.kind === "practice" && Array.isArray(block.scoreBookIds) && block.scoreBookIds.length).forEach((block) => blockIds.add(block.id));
     const blocks = state.blocks.filter((block) => blockIds.has(block.id));
     const customChords = (state.customChords || []).filter((chord) => !chord.studentId || chord.studentId === student.id);
-    const rhythmIds = new Set(blocks.flatMap((block) => block.rhythms || []));
+    const lessonRhythmIds = (student.lessons || []).flatMap((lesson) =>
+      Object.values(lesson?.blockAssets && typeof lesson.blockAssets === "object" ? lesson.blockAssets : {})
+        .flatMap((assets) => Array.isArray(assets?.rhythms) ? assets.rhythms : []),
+    );
+    const rhythmIds = new Set([
+      ...blocks.flatMap((block) => Array.isArray(block.rhythms) ? block.rhythms : []),
+      ...lessonRhythmIds,
+    ]);
     const customRhythms = (state.customRhythms || []).filter((rhythm) => rhythmIds.has(rhythm.id));
     return json({
       blocks,
