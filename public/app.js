@@ -4018,9 +4018,6 @@ function renderDiatonicPractice() {
   if (els.diatonicPracticeTable) els.diatonicPracticeTable.innerHTML = diatonicTableMarkup(practiceStudent, "practice");
   const theoryStudent = theoryToolStudent();
   if (els.theoryDiatonicTable) els.theoryDiatonicTable.innerHTML = diatonicTableMarkup(theoryStudent, "theory");
-  document.querySelectorAll("[data-theory-student-name]").forEach((node) => {
-    node.textContent = theoryStudent ? `${theoryStudent.name}의 이론 노트` : "";
-  });
 }
 
 function theoryPianoMarkup() {
@@ -4215,14 +4212,17 @@ function fretboardHighlightPitchClasses(type, key) {
     else intervals = [0, 4, 7];
   }
   if (type === "seventh") {
-    if (chord.endsWith("mM7")) intervals = [0, 3, 7, 11];
+    if (chord.endsWith("m7(b5)")) intervals = [0, 3, 6, 10];
+    else if (chord.endsWith("dim7")) intervals = [0, 3, 6, 9];
+    else if (chord.endsWith("aug7")) intervals = [0, 4, 8, 10];
+    else if (chord.endsWith("mM7")) intervals = [0, 3, 7, 11];
     else if (chord.endsWith("m7")) intervals = [0, 3, 7, 10];
     else if (chord.endsWith("M7")) intervals = [0, 4, 7, 11];
     else intervals = [0, 4, 7, 10];
     intervals = intervals.filter((interval) => {
       if (activeFretboardSeventhOmissions.has("root") && interval === 0) return false;
       if (activeFretboardSeventhOmissions.has("third") && (interval === 3 || interval === 4)) return false;
-      if (activeFretboardSeventhOmissions.has("fifth") && interval === 7) return false;
+      if (activeFretboardSeventhOmissions.has("fifth") && [6, 7, 8].includes(interval)) return false;
       return true;
     });
   }
@@ -4266,18 +4266,28 @@ function renderFretboardScalePicker() {
         THEORY_TRIAD_ROOTS.map((root) => `${root}(#5)`),
       ]
     : activeFretboardHighlightType === "seventh"
-      ? [THEORY_MAJOR_SEVENTH_CHORDS, THEORY_DOMINANT_SEVENTH_CHORDS, THEORY_MINOR_SEVENTH_CHORDS, THEORY_MINOR_MAJOR_SEVENTH_CHORDS]
+      ? [
+          THEORY_MAJOR_SEVENTH_CHORDS,
+          THEORY_DOMINANT_SEVENTH_CHORDS,
+          THEORY_MINOR_SEVENTH_CHORDS,
+          THEORY_MINOR_MAJOR_SEVENTH_CHORDS,
+          THEORY_TRIAD_ROOTS.map((root) => `${root}dim7`),
+          THEORY_TRIAD_ROOTS.map((root) => `${root}aug7`),
+          THEORY_TRIAD_ROOTS.map((root) => `${root}m7(b5)`),
+        ]
       : [THEORY_TRIAD_ROOTS];
   const keys = keyRows.flat();
   els.theoryFretboardScalePicker.innerHTML = `
     <div class="theory-highlight-type-tabs">
       ${FRETBOARD_HIGHLIGHT_TYPES.map((item) => `<button class="theory-highlight-type ${item.key === activeFretboardHighlightType ? "active" : ""}" type="button" data-fretboard-highlight-type="${escapeHTML(item.key)}" aria-pressed="${item.key === activeFretboardHighlightType ? "true" : "false"}">${escapeHTML(item.label)}</button>`).join("")}
     </div>
-    ${activeFretboardHighlightType === "seventh" ? `<div class="theory-highlight-filter-panel" aria-label="7th 구성음 필터">
-      ${[["root", "no R"], ["third", "no 3"], ["fifth", "no 5"]].map(([value, label]) => `<button class="theory-highlight-filter ${activeFretboardSeventhOmissions.has(value) ? "active" : ""}" type="button" data-fretboard-highlight-filter="${value}" aria-pressed="${activeFretboardSeventhOmissions.has(value) ? "true" : "false"}">${label}</button>`).join("")}
-    </div>` : ""}
-    ${definition ? `<div class="theory-highlight-key-panel ${["triad", "seventh"].includes(activeFretboardHighlightType) ? "is-chord" : ""}" aria-label="${escapeHTML(definition.label)} 키 선택">
-      ${keys.map((key) => `<button class="theory-highlight-key ${key === activeFretboardHighlightKey ? "active" : ""}" type="button" data-fretboard-highlight-key="${escapeHTML(key)}" aria-pressed="${key === activeFretboardHighlightKey ? "true" : "false"}" title="${escapeHTML(key)} ${escapeHTML(definition.label)}">${escapeHTML(key)}</button>`).join("")}
+    ${definition ? `<div class="${activeFretboardHighlightType === "seventh" ? "theory-highlight-chord-controls" : ""}">
+      ${activeFretboardHighlightType === "seventh" ? `<div class="theory-highlight-filter-panel" aria-label="7th 구성음 필터">
+        ${[["root", "no R"], ["third", "no 3"], ["fifth", "no 5"]].map(([value, label]) => `<button class="theory-highlight-filter ${activeFretboardSeventhOmissions.has(value) ? "active" : ""}" type="button" data-fretboard-highlight-filter="${value}" aria-pressed="${activeFretboardSeventhOmissions.has(value) ? "true" : "false"}">${label}</button>`).join("")}
+      </div>` : ""}
+      <div class="theory-highlight-key-panel ${["triad", "seventh"].includes(activeFretboardHighlightType) ? "is-chord" : ""}" aria-label="${escapeHTML(definition.label)} 키 선택">
+        ${keys.map((key) => `<button class="theory-highlight-key ${key === activeFretboardHighlightKey ? "active" : ""}" type="button" data-fretboard-highlight-key="${escapeHTML(key)}" aria-pressed="${key === activeFretboardHighlightKey ? "true" : "false"}" title="${escapeHTML(key)} ${escapeHTML(definition.label)}">${escapeHTML(key)}</button>`).join("")}
+      </div>
     </div>` : ""}`;
 }
 

@@ -3631,18 +3631,10 @@ textarea {
   font-size: 12px;
 }
 
-.theory-tool-head > strong {
-  padding: 7px 10px;
-  border-radius: 6px;
-  background: #f1e3d6;
-  color: var(--accent-strong);
-  font-size: 12px;
-}
-
 .theory-scale-highlight-picker {
   display: grid;
   gap: 7px;
-  width: min(100%, 760px);
+  width: min(100%, 900px);
   margin-left: auto;
   padding: 2px;
 }
@@ -3665,9 +3657,8 @@ textarea {
 
 .theory-highlight-key-panel.is-chord {
   display: grid;
-  grid-template-columns: repeat(12, minmax(48px, 1fr));
-  grid-template-rows: repeat(4, auto);
-  min-width: 680px;
+  grid-template-columns: repeat(12, minmax(52px, 1fr));
+  min-width: 730px;
   overflow-x: auto;
 }
 
@@ -3679,7 +3670,22 @@ textarea {
 }
 
 .theory-highlight-filter-panel {
+  display: grid;
+  align-content: start;
+  justify-content: stretch;
   min-height: 32px;
+}
+
+.theory-highlight-filter-panel .theory-highlight-filter {
+  width: 58px;
+}
+
+.theory-highlight-chord-controls {
+  display: grid;
+  grid-template-columns: 58px minmax(730px, 1fr);
+  align-items: start;
+  gap: 7px;
+  overflow-x: auto;
 }
 
 .theory-scale-highlight-picker button {
