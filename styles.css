@@ -3648,6 +3648,7 @@ textarea {
 }
 
 .theory-highlight-type-tabs,
+.theory-highlight-filter-panel,
 .theory-highlight-key-panel {
   display: flex;
   flex-wrap: wrap;
@@ -3662,16 +3663,23 @@ textarea {
   background: #fff8f0;
 }
 
-.theory-highlight-key-panel.is-triad {
+.theory-highlight-key-panel.is-chord {
   display: grid;
-  grid-template-columns: repeat(12, minmax(38px, 1fr));
-  grid-template-rows: repeat(2, auto);
-  min-width: 556px;
+  grid-template-columns: repeat(12, minmax(48px, 1fr));
+  grid-template-rows: repeat(4, auto);
+  min-width: 680px;
   overflow-x: auto;
 }
 
-.theory-highlight-key-panel.is-triad .theory-highlight-key {
+.theory-highlight-key-panel.is-chord .theory-highlight-key {
   width: 100%;
+  min-width: 0;
+  padding-inline: 2px;
+  font-size: 10px;
+}
+
+.theory-highlight-filter-panel {
+  min-height: 32px;
 }
 
 .theory-scale-highlight-picker button {

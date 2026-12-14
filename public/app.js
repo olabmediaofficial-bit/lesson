@@ -629,6 +629,7 @@ let activeTheoryTool = "fretboard";
 let theoryFretStart = 1;
 let activeFretboardHighlightType = "";
 let activeFretboardHighlightKey = "";
+const activeFretboardSeventhOmissions = new Set();
 let theoryFretAll = false;
 const hiddenTheoryFretboardStrings = new Set();
 let suppressStudentTabClickUntil = 0;
@@ -4197,22 +4198,41 @@ const FRETBOARD_HIGHLIGHT_TYPES = [
   { key: "major-pentatonic", label: "Major Pentatonic", intervals: [0, 2, 4, 7, 9] },
   { key: "minor-pentatonic", label: "Minor Pentatonic", intervals: [0, 3, 5, 7, 10] },
   { key: "triad", label: "Triad" },
+  { key: "seventh", label: "7th" },
 ];
 
 function fretboardHighlightPitchClasses(type, key) {
-  const root = String(key || "").replace(/m$/, "");
+  const chord = String(key || "");
+  const root = chord.match(/^[A-G](?:#|b)?/)?.[0] || "";
   const rootPitch = theoryPitchClass(root);
   if (!Number.isInteger(rootPitch)) return new Set();
   const definition = FRETBOARD_HIGHLIGHT_TYPES.find((item) => item.key === type);
-  const intervals = type === "triad"
-    ? (String(key).endsWith("m") ? [0, 3, 7] : [0, 4, 7])
-    : definition?.intervals || [];
+  let intervals = definition?.intervals || [];
+  if (type === "triad") {
+    if (chord.endsWith("m(b5)")) intervals = [0, 3, 6];
+    else if (chord.endsWith("(#5)")) intervals = [0, 4, 8];
+    else if (chord.endsWith("m")) intervals = [0, 3, 7];
+    else intervals = [0, 4, 7];
+  }
+  if (type === "seventh") {
+    if (chord.endsWith("mM7")) intervals = [0, 3, 7, 11];
+    else if (chord.endsWith("m7")) intervals = [0, 3, 7, 10];
+    else if (chord.endsWith("M7")) intervals = [0, 4, 7, 11];
+    else intervals = [0, 4, 7, 10];
+    intervals = intervals.filter((interval) => {
+      if (activeFretboardSeventhOmissions.has("root") && interval === 0) return false;
+      if (activeFretboardSeventhOmissions.has("third") && (interval === 3 || interval === 4)) return false;
+      if (activeFretboardSeventhOmissions.has("fifth") && interval === 7) return false;
+      return true;
+    });
+  }
   return new Set(intervals.map((interval) => (rootPitch + interval) % 12));
 }
 
 function updateFretboardHighlightClasses() {
   const tones = fretboardHighlightPitchClasses(activeFretboardHighlightType, activeFretboardHighlightKey);
-  const rootPitch = theoryPitchClass(String(activeFretboardHighlightKey || "").replace(/m$/, ""));
+  const root = String(activeFretboardHighlightKey || "").match(/^[A-G](?:#|b)?/)?.[0] || "";
+  const rootPitch = theoryPitchClass(root);
   document.querySelectorAll("[data-fretboard-note-cell]").forEach((cell) => {
     const pitch = theoryPitchClass(cell.querySelector("input")?.value);
     cell.classList.toggle("is-scale-tone", tones.has(pitch));
@@ -4228,19 +4248,35 @@ function updateFretboardHighlightClasses() {
     button.classList.toggle("active", active);
     button.setAttribute("aria-pressed", active ? "true" : "false");
   });
+  els.theoryFretboardScalePicker?.querySelectorAll("[data-fretboard-highlight-filter]").forEach((button) => {
+    const active = activeFretboardSeventhOmissions.has(button.dataset.fretboardHighlightFilter);
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", active ? "true" : "false");
+  });
 }
 
 function renderFretboardScalePicker() {
   if (!els.theoryFretboardScalePicker) return;
   const definition = FRETBOARD_HIGHLIGHT_TYPES.find((item) => item.key === activeFretboardHighlightType);
-  const keys = activeFretboardHighlightType === "triad"
-    ? [...THEORY_TRIAD_ROOTS, ...THEORY_TRIAD_ROOTS.map((root) => `${root}m`)]
-    : THEORY_TRIAD_ROOTS;
+  const keyRows = activeFretboardHighlightType === "triad"
+    ? [
+        THEORY_TRIAD_ROOTS,
+        THEORY_TRIAD_ROOTS.map((root) => `${root}m`),
+        THEORY_TRIAD_ROOTS.map((root) => `${root}m(b5)`),
+        THEORY_TRIAD_ROOTS.map((root) => `${root}(#5)`),
+      ]
+    : activeFretboardHighlightType === "seventh"
+      ? [THEORY_MAJOR_SEVENTH_CHORDS, THEORY_DOMINANT_SEVENTH_CHORDS, THEORY_MINOR_SEVENTH_CHORDS, THEORY_MINOR_MAJOR_SEVENTH_CHORDS]
+      : [THEORY_TRIAD_ROOTS];
+  const keys = keyRows.flat();
   els.theoryFretboardScalePicker.innerHTML = `
     <div class="theory-highlight-type-tabs">
       ${FRETBOARD_HIGHLIGHT_TYPES.map((item) => `<button class="theory-highlight-type ${item.key === activeFretboardHighlightType ? "active" : ""}" type="button" data-fretboard-highlight-type="${escapeHTML(item.key)}" aria-pressed="${item.key === activeFretboardHighlightType ? "true" : "false"}">${escapeHTML(item.label)}</button>`).join("")}
     </div>
-    ${definition ? `<div class="theory-highlight-key-panel ${activeFretboardHighlightType === "triad" ? "is-triad" : ""}" aria-label="${escapeHTML(definition.label)} 키 선택">
+    ${activeFretboardHighlightType === "seventh" ? `<div class="theory-highlight-filter-panel" aria-label="7th 구성음 필터">
+      ${[["root", "no R"], ["third", "no 3"], ["fifth", "no 5"]].map(([value, label]) => `<button class="theory-highlight-filter ${activeFretboardSeventhOmissions.has(value) ? "active" : ""}" type="button" data-fretboard-highlight-filter="${value}" aria-pressed="${activeFretboardSeventhOmissions.has(value) ? "true" : "false"}">${label}</button>`).join("")}
+    </div>` : ""}
+    ${definition ? `<div class="theory-highlight-key-panel ${["triad", "seventh"].includes(activeFretboardHighlightType) ? "is-chord" : ""}" aria-label="${escapeHTML(definition.label)} 키 선택">
       ${keys.map((key) => `<button class="theory-highlight-key ${key === activeFretboardHighlightKey ? "active" : ""}" type="button" data-fretboard-highlight-key="${escapeHTML(key)}" aria-pressed="${key === activeFretboardHighlightKey ? "true" : "false"}" title="${escapeHTML(key)} ${escapeHTML(definition.label)}">${escapeHTML(key)}</button>`).join("")}
     </div>` : ""}`;
 }
@@ -8162,6 +8198,14 @@ document.addEventListener("click", (event) => {
   if (fretboardHighlightKey) {
     const key = fretboardHighlightKey.dataset.fretboardHighlightKey;
     activeFretboardHighlightKey = activeFretboardHighlightKey === key ? "" : key;
+    updateFretboardHighlightClasses();
+    return;
+  }
+  const fretboardHighlightFilter = event.target.closest("[data-fretboard-highlight-filter]");
+  if (fretboardHighlightFilter) {
+    const filter = fretboardHighlightFilter.dataset.fretboardHighlightFilter;
+    if (activeFretboardSeventhOmissions.has(filter)) activeFretboardSeventhOmissions.delete(filter);
+    else activeFretboardSeventhOmissions.add(filter);
     updateFretboardHighlightClasses();
     return;
   }
