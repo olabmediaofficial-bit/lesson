@@ -537,6 +537,9 @@ let migratedPracticeDuplicateCount = 0;
 let migratedDuplicateScoreCount = 0;
 let shareOrigin = "";
 let saveQueue = Promise.resolve();
+const theoryPracticeBaselines = new Map();
+const theorySaveTimers = new Map();
+const theorySaveQueues = new Map();
 let imageViewer = {
   items: [],
   index: 0,
@@ -2329,22 +2332,69 @@ async function persistTheoryPractice(student) {
   if (!student) return;
   student.theoryPractice = normalizeTheoryPractice(student.theoryPractice);
   student.theoryPractice.updatedAt = nowIso();
-  if (!publicShareMode) {
-    saveStateInBackground({}, `${student.name}의 이론 노트를 저장했습니다.`);
-    return;
-  }
-  try {
+  const snapshot = structuredClone(student.theoryPractice);
+  const baseline = theoryPracticeBaselines.get(student.id) || normalizeTheoryPractice();
+  const theoryPatch = diffTheoryPractice(baseline, snapshot);
+  if (!theoryPatch.length) return;
+  const previousQueue = theorySaveQueues.get(student.id) || Promise.resolve();
+  const nextQueue = previousQueue.catch(() => {}).then(async () => {
     const response = await fetch(`${SERVER_ROOM_ENDPOINT}?room=${encodeURIComponent(student.id)}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ theoryPractice: normalizeTheoryPractice(student.theoryPractice) }),
+      body: JSON.stringify({ theoryPatch }),
     });
     if (!response.ok) throw new Error(`Room save failed: ${response.status}`);
-    showToast("이론 노트를 저장했습니다.");
+    theoryPracticeBaselines.set(student.id, snapshot);
+    const latest = normalizeTheoryPractice(student.theoryPractice);
+    if (diffTheoryPractice(snapshot, latest).length) scheduleTheoryPracticeSave(student, 0);
+  });
+  theorySaveQueues.set(student.id, nextQueue);
+  try {
+    await nextQueue;
+    showToast(`${student.name}의 이론 노트를 저장했습니다.`);
   } catch (error) {
     console.error(error);
-    showToast("이론 노트를 저장하지 못했습니다.");
+    showToast("이론 노트를 저장하지 못했습니다. 잠시 후 다시 시도합니다.");
+    scheduleTheoryPracticeSave(student, 2000);
   }
+}
+
+function ensureTheoryPracticeBaseline(student) {
+  if (!student || theoryPracticeBaselines.has(student.id)) return;
+  theoryPracticeBaselines.set(student.id, structuredClone(normalizeTheoryPractice(student.theoryPractice)));
+}
+
+function diffTheoryPractice(previous, next, path = [], result = []) {
+  if (path.at(-1) === "updatedAt") return result;
+  if (Array.isArray(previous) || Array.isArray(next)) {
+    const before = Array.isArray(previous) ? previous : [];
+    const after = Array.isArray(next) ? next : [];
+    Array.from({ length: Math.max(before.length, after.length) }, (_, index) => {
+      diffTheoryPractice(before[index], after[index], [...path, index], result);
+    });
+    return result;
+  }
+  if ((previous && typeof previous === "object") || (next && typeof next === "object")) {
+    const before = previous && typeof previous === "object" ? previous : {};
+    const after = next && typeof next === "object" ? next : {};
+    [...new Set([...Object.keys(before), ...Object.keys(after)])].forEach((key) => {
+      if (key !== "updatedAt") diffTheoryPractice(before[key], after[key], [...path, key], result);
+    });
+    return result;
+  }
+  const before = String(previous ?? "");
+  const after = String(next ?? "");
+  if (before !== after) result.push({ path, value: after });
+  return result;
+}
+
+function scheduleTheoryPracticeSave(student, delay = 700) {
+  if (!student) return;
+  clearTimeout(theorySaveTimers.get(student.id));
+  theorySaveTimers.set(student.id, setTimeout(() => {
+    theorySaveTimers.delete(student.id);
+    persistTheoryPractice(student);
+  }, delay));
 }
 
 function deleteUsefulSite(siteId) {
@@ -4025,8 +4075,10 @@ function diatonicTableMarkup(student, context) {
 
 function renderDiatonicPractice() {
   const practiceStudent = practiceToolStudent();
+  ensureTheoryPracticeBaseline(practiceStudent);
   if (els.diatonicPracticeTable) els.diatonicPracticeTable.innerHTML = diatonicTableMarkup(practiceStudent, "practice");
   const theoryStudent = theoryToolStudent();
+  ensureTheoryPracticeBaseline(theoryStudent);
   if (els.theoryDiatonicTable) els.theoryDiatonicTable.innerHTML = diatonicTableMarkup(theoryStudent, "theory");
   const functionToggle = document.querySelector("[data-toggle-diatonic-functions]");
   if (functionToggle) {
@@ -4310,6 +4362,7 @@ function renderTheoryWorkbooks() {
   const student = theoryToolStudent();
   if (!student) return;
   student.theoryPractice = normalizeTheoryPractice(student.theoryPractice);
+  ensureTheoryPracticeBaseline(student);
   const practice = student.theoryPractice;
   renderFretboardScalePicker();
   if (els.theoryFretboardWorkbook) {
@@ -8793,8 +8846,10 @@ document.addEventListener("toggle", (event) => {
 document.addEventListener("input", (event) => {
   const theoryInput = event.target.closest("[data-theory-input]");
   if (theoryInput) {
-    setTheoryPracticeValue(theoryToolStudent(), theoryInput.dataset.theoryInput, theoryInput.value);
+    const student = theoryToolStudent();
+    setTheoryPracticeValue(student, theoryInput.dataset.theoryInput, theoryInput.value);
     if (theoryInput.dataset.theoryInput.startsWith("fretboard.cells.")) updateFretboardHighlightClasses();
+    scheduleTheoryPracticeSave(student);
     return;
   }
   const curriculumSearch = event.target.closest("#curriculumSkillSearch");
@@ -8826,9 +8881,19 @@ document.addEventListener("input", (event) => {
   const rows = studentDiatonicRows(student, type);
   if (!Array.isArray(rows[key]?.[row]) || !Number.isInteger(index) || index < 0 || index > 7) return;
   rows[key][row][index] = input.value;
+  scheduleTheoryPracticeSave(student);
 });
 
 document.addEventListener("change", (event) => {
+  const theoryInput = event.target.closest("[data-theory-input], [data-diatonic-key]");
+  if (theoryInput) {
+    const table = theoryInput.closest("[data-student-id]");
+    const student = table
+      ? state.students.find((item) => item.id === table.dataset.studentId)
+      : theoryToolStudent();
+    scheduleTheoryPracticeSave(student, 0);
+    return;
+  }
   const practiceSkill = event.target.closest("[data-practice-skill]");
   if (practiceSkill) {
     if (practiceSkill.checked) editingCurriculumSkills.add(practiceSkill.value);
@@ -10561,12 +10626,27 @@ els.theoryToolMenu?.addEventListener("dragend", () => {
   draggedTheoryToolId = "";
   els.theoryToolMenu.querySelectorAll(".dragging, .drag-over").forEach((node) => node.classList.remove("dragging", "drag-over"));
 });
-els.closeTheoryTools?.addEventListener("click", () => {
+els.closeTheoryTools?.addEventListener("click", async () => {
+  await persistTheoryPractice(theoryToolStudent());
   if (document.body.classList.contains("theory-standalone")) window.close();
   else els.theoryToolsDialog.close();
 });
 els.fillTheoryAnswers?.addEventListener("click", fillCurrentTheoryAnswers);
 els.saveTheoryDiatonic?.addEventListener("click", () => persistTheoryPractice(theoryToolStudent()));
+
+window.addEventListener("pagehide", () => {
+  state.students.forEach((student) => {
+    const baseline = theoryPracticeBaselines.get(student.id);
+    if (!baseline) return;
+    const current = normalizeTheoryPractice(student.theoryPractice);
+    const theoryPatch = diffTheoryPractice(baseline, current);
+    if (!theoryPatch.length) return;
+    navigator.sendBeacon(
+      `${SERVER_ROOM_ENDPOINT}?room=${encodeURIComponent(student.id)}`,
+      new Blob([JSON.stringify({ theoryPatch })], { type: "application/json" }),
+    );
+  });
+});
 els.usefulSiteForm?.addEventListener("submit", addUsefulSite);
 els.usefulSitesList?.addEventListener("click", (event) => {
   const moveButton = event.target.closest("[data-move-useful-site]");

@@ -19,6 +19,7 @@ const supabaseStateId = process.env.SUPABASE_STATE_ID || "main";
 const supabaseStorageBucket = process.env.SUPABASE_STORAGE_BUCKET || "lesson-files";
 const allowFileStateFallback = process.env.ALLOW_FILE_STATE_FALLBACK === "true" || !process.env.PORT;
 const sessions = new Set();
+let stateMutationQueue = Promise.resolve();
 
 const mimeTypes = {
   ".html": "text/html; charset=utf-8",
@@ -252,6 +253,12 @@ async function writeState(state) {
   writeFileState(state);
 }
 
+function queueStateMutation(mutation) {
+  const next = stateMutationQueue.catch(() => {}).then(mutation);
+  stateMutationQueue = next.catch(() => {});
+  return next;
+}
+
 function unique(items = []) {
   return [...new Set(items.filter(Boolean))];
 }
@@ -377,6 +384,23 @@ function mergeState(serverState, incomingState) {
   };
 }
 
+function preserveTheoryOnOverwrite(serverState, incomingState) {
+  if (!serverState) return incomingState;
+  const existingStudents = new Map((serverState.students || []).map((student) => [student.id, student]));
+  return {
+    ...incomingState,
+    students: (incomingState.students || []).map((student) => {
+      const existing = existingStudents.get(student.id);
+      if (!existing) return student;
+      return {
+        ...student,
+        theoryPractice: mergeTheoryPractice(existing.theoryPractice, student.theoryPractice),
+        theoryPracticeHistory: existing.theoryPracticeHistory || student.theoryPracticeHistory,
+      };
+    }),
+  };
+}
+
 function mergeCustomChords(serverChords = [], incomingChords = []) {
   const chords = new Map();
   const keyFor = (chord) => chord.id || `${chord.studentId || "global"}:${String(chord.name || "").trim().toLowerCase()}`;
@@ -459,8 +483,13 @@ async function handleApiState(request, response) {
   readJsonBody(request)
     .then(async (body) => {
       const saveMode = request.headers["x-save-mode"] || "merge";
-      const stateToWrite = saveMode === "overwrite" ? body : mergeState(await readState(), body);
-      await writeState(stateToWrite);
+      await queueStateMutation(async () => {
+        const serverState = await readState();
+        const stateToWrite = saveMode === "overwrite"
+          ? preserveTheoryOnOverwrite(serverState, body)
+          : mergeState(serverState, body);
+        await writeState(stateToWrite);
+      });
       send(response, 200, JSON.stringify({ ok: true }), "application/json; charset=utf-8");
     })
     .catch((error) => {
@@ -546,8 +575,24 @@ async function handlePublicRoom(request, response) {
   if (request.method === "POST") {
     try {
       const body = await readJsonBody(request, 256 * 1024);
-      student.theoryPractice = mergeTheoryPractice(student.theoryPractice, sanitizeTheoryPractice(body.theoryPractice));
-      await writeState(state);
+      await queueStateMutation(async () => {
+        const latestState = await readState();
+        const latestStudent = latestState?.students?.find((item) => item.id === roomId);
+        if (!latestStudent) throw new Error("Room not found");
+        if (Array.isArray(body.theoryPatch)) {
+          const applied = applyTheoryPatch(latestStudent.theoryPractice, body.theoryPatch);
+          latestStudent.theoryPractice = applied.theoryPractice;
+          if (applied.previousValues.length) {
+            latestStudent.theoryPracticeHistory = [
+              ...(Array.isArray(latestStudent.theoryPracticeHistory) ? latestStudent.theoryPracticeHistory : []),
+              { savedAt: latestStudent.theoryPractice.updatedAt, values: applied.previousValues },
+            ].slice(-100);
+          }
+        } else {
+          latestStudent.theoryPractice = mergeTheoryPractice(latestStudent.theoryPractice, sanitizeTheoryPractice(body.theoryPractice));
+        }
+        await writeState(latestState);
+      });
       send(response, 200, JSON.stringify({ ok: true }), "application/json; charset=utf-8");
     } catch (error) {
       console.error(error);
@@ -573,12 +618,14 @@ async function handlePublicRoom(request, response) {
     ...lessonRhythmIds,
   ]);
   const customRhythms = (state.customRhythms || []).filter((rhythm) => rhythmIds.has(rhythm.id));
+  const publicStudent = { ...student };
+  delete publicStudent.theoryPracticeHistory;
   send(
     response,
     200,
     JSON.stringify({
       blocks,
-      students: [student],
+      students: [publicStudent],
       customChords,
       customRhythms,
       practiceProgressScale: state.practiceProgressScale || "four-step",
@@ -613,6 +660,45 @@ function sanitizeTheoryPractice(value = {}) {
       tables: Object.fromEntries(Object.entries(tables).slice(0, 4).map(([type, rows]) => [String(type).slice(0, 20), sanitizeRows(rows)])),
     },
   };
+}
+
+function validTheoryPatchPath(pathParts) {
+  if (!Array.isArray(pathParts)) return false;
+  const path = pathParts.map((part) => String(part));
+  if (path.length === 3 && path[0] === "fretboard" && ["cells", "scaleNames"].includes(path[1])) {
+    const index = Number(path[2]);
+    return Number.isInteger(index) && index >= 0 && index < (path[1] === "cells" ? 78 : 7);
+  }
+  if (path.length === 4 && ["triads", "sevenths"].includes(path[0]) && path[1] === "rows") {
+    const index = Number(path[3]);
+    return path[2].length <= 20 && Number.isInteger(index) && index >= 0 && index < (path[0] === "triads" ? 3 : 4);
+  }
+  if (path.length === 6 && path[0] === "diatonic" && path[1] === "tables" && ["scale", "chords"].includes(path[4])) {
+    const index = Number(path[5]);
+    return path[2].length <= 20 && path[3].length <= 20 && Number.isInteger(index) && index >= 0 && index < 8;
+  }
+  return false;
+}
+
+function applyTheoryPatch(existing = {}, patch = []) {
+  const result = existing && typeof existing === "object" ? structuredClone(existing) : {};
+  const previousValues = [];
+  patch.slice(0, 1000).forEach((operation) => {
+    if (!validTheoryPatchPath(operation?.path)) return;
+    const path = operation.path.map((part) => String(part));
+    let target = result;
+    for (let index = 0; index < path.length - 1; index += 1) {
+      const key = path[index];
+      const nextIsIndex = /^\d+$/.test(path[index + 1]);
+      if (!target[key] || typeof target[key] !== "object") target[key] = nextIsIndex ? [] : {};
+      target = target[key];
+    }
+    const key = path.at(-1);
+    previousValues.push({ path, value: String(target[key] ?? "").slice(0, 40) });
+    target[key] = String(operation.value ?? "").slice(0, 40);
+  });
+  result.updatedAt = new Date().toISOString();
+  return { theoryPractice: result, previousValues };
 }
 
 function sanitizeChordRows(rows = {}, length = 3) {
