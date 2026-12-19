@@ -3277,6 +3277,11 @@ textarea {
   border-radius: 8px;
 }
 
+.theory-tool-panel[data-theory-tool-panel="diatonic"] .diatonic-table-wrap {
+  max-height: min(62vh, 720px);
+  overflow: auto;
+}
+
 .diatonic-practice-table {
   width: 100%;
   min-width: 760px;
@@ -3308,6 +3313,50 @@ textarea {
   background: #f5e8db;
   font-size: 13px;
   font-weight: 900;
+}
+
+.diatonic-workbook-table .diatonic-degree-row th {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  box-shadow: 0 2px 0 rgba(139, 94, 60, 0.18);
+}
+
+.diatonic-workbook-table .diatonic-degree-row th:first-child {
+  z-index: 6;
+}
+
+.diatonic-degree-row th span,
+.diatonic-degree-row th small {
+  display: inline;
+}
+
+.diatonic-degree-row th small {
+  margin-left: 4px;
+  color: inherit;
+  font-size: 10px;
+  font-weight: 900;
+}
+
+.diatonic-workbook-table .diatonic-degree-row th.function-t {
+  background: #f5e7da;
+  color: #70472f;
+}
+
+.diatonic-workbook-table .diatonic-degree-row th.function-sd {
+  background: #ecd5c6;
+  color: #754a36;
+}
+
+.diatonic-workbook-table .diatonic-degree-row th.function-d {
+  background: #dfbea5;
+  color: #673c27;
+}
+
+.theory-diatonic-answer-actions [data-toggle-diatonic-functions].active {
+  border-color: #9f603c;
+  color: #fff;
+  background: #b8754e;
 }
 
 .diatonic-practice-table th:first-child {

@@ -615,6 +615,12 @@ const DIATONIC_TYPES = {
   harmonicMinor: { label: "하모닉 마이너", description: "하모닉 마이너 스케일(Harmonic Minor Scale) : 내추럴 마이너 스케일의 7음을 반음 올린 음계", keys: DIATONIC_MINOR_KEYS },
   melodicMinor: { label: "멜로딕 마이너", description: "멜로딕 마이너 스케일(Melodic Minor Scale) : 내추럴 마이너 스케일의 6, 7음을 반음 올린 음계", keys: DIATONIC_MINOR_KEYS },
 };
+const DIATONIC_FUNCTIONS = {
+  major: ["T", "SD", "T", "SD", "D", "T", "D", "T"],
+  naturalMinor: ["T", "SD", "T", "SD", "D", "SD", "SD", "T"],
+  harmonicMinor: ["T", "SD", "T", "SD", "D", "SD", "D", "T"],
+  melodicMinor: ["T", "SD", "T", "SD", "D", "SD", "D", "T"],
+};
 const THEORY_TRIAD_ROOTS = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 const THEORY_TRIAD_MAJOR_CHORDS = [...THEORY_TRIAD_ROOTS];
 const THEORY_TRIAD_MINOR_CHORDS = THEORY_TRIAD_ROOTS.map((root) => `${root}m`);
@@ -625,6 +631,7 @@ const THEORY_MINOR_SEVENTH_CHORDS = THEORY_TRIAD_ROOTS.map((root) => `${root}m7`
 const THEORY_MINOR_MAJOR_SEVENTH_CHORDS = THEORY_TRIAD_ROOTS.map((root) => `${root}mM7`);
 const THEORY_SEVENTH_CHORDS = [...THEORY_MAJOR_SEVENTH_CHORDS, ...THEORY_DOMINANT_SEVENTH_CHORDS, ...THEORY_MINOR_SEVENTH_CHORDS, ...THEORY_MINOR_MAJOR_SEVENTH_CHORDS];
 let activeDiatonicType = "major";
+let showTheoryDiatonicFunctions = false;
 let activeTheoryTool = "fretboard";
 let theoryFretStart = 1;
 let activeFretboardHighlightType = "";
@@ -3988,6 +3995,8 @@ function diatonicTableMarkup(student, context) {
   const config = DIATONIC_TYPES[type];
   const rows = studentDiatonicRows(student, type);
   const numerals = ["I", "II", "III", "IV", "V", "VI", "VII", "I"];
+  const functions = DIATONIC_FUNCTIONS[type] || DIATONIC_FUNCTIONS.major;
+  const showFunctions = context === "theory" && showTheoryDiatonicFunctions;
   return `
     <div class="diatonic-type-tabs" role="tablist" aria-label="다이어토닉 스케일 종류">
       ${Object.entries(DIATONIC_TYPES).map(([value, item]) => `<button type="button" class="${value === type ? "active" : ""}" data-diatonic-type="${value}" role="tab" aria-selected="${value === type}">${item.label}</button>`).join("")}
@@ -3996,7 +4005,7 @@ function diatonicTableMarkup(student, context) {
       <thead>
         <tr><th colspan="9">${config.description}</th></tr>
         <tr><th colspan="9">다이어토닉 코드(Diatonic Chords) : 해당 스케일 상에서 사용 가능한 코드 모음</th></tr>
-        <tr><th scope="col">Key</th>${numerals.map((item) => `<th scope="col">${item}</th>`).join("")}</tr>
+        <tr class="diatonic-degree-row"><th scope="col">Key</th>${numerals.map((item, index) => `<th scope="col" class="${showFunctions ? `function-${functions[index].toLowerCase()}` : ""}"><span>${item}</span>${showFunctions ? `<small>(${functions[index]})</small>` : ""}</th>`).join("")}</tr>
       </thead>
       <tbody>
         ${config.keys.map((key) => `
@@ -4018,6 +4027,11 @@ function renderDiatonicPractice() {
   if (els.diatonicPracticeTable) els.diatonicPracticeTable.innerHTML = diatonicTableMarkup(practiceStudent, "practice");
   const theoryStudent = theoryToolStudent();
   if (els.theoryDiatonicTable) els.theoryDiatonicTable.innerHTML = diatonicTableMarkup(theoryStudent, "theory");
+  const functionToggle = document.querySelector("[data-toggle-diatonic-functions]");
+  if (functionToggle) {
+    functionToggle.classList.toggle("active", showTheoryDiatonicFunctions);
+    functionToggle.setAttribute("aria-pressed", showTheoryDiatonicFunctions ? "true" : "false");
+  }
 }
 
 function theoryPianoMarkup() {
@@ -8240,6 +8254,12 @@ document.addEventListener("click", (event) => {
 
   if (event.target.closest("[data-fill-diatonic-sevenths]")) {
     fillDiatonicSevenths();
+    return;
+  }
+
+  if (event.target.closest("[data-toggle-diatonic-functions]")) {
+    showTheoryDiatonicFunctions = !showTheoryDiatonicFunctions;
+    renderDiatonicPractice();
     return;
   }
 
