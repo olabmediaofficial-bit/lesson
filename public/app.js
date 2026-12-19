@@ -4019,6 +4019,7 @@ function diatonicTableMarkup(student, context) {
         `).join("")}
       </tbody>
     </table>
+    ${context === "theory" ? '<div class="diatonic-scroll-spacer" aria-hidden="true"></div>' : ""}
   `;
 }
 

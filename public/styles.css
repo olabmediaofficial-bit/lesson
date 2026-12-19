@@ -3282,6 +3282,12 @@ textarea {
   overflow: auto;
 }
 
+.theory-tool-panel[data-theory-tool-panel="diatonic"] .diatonic-scroll-spacer {
+  width: 100%;
+  height: max(180px, calc(min(62vh, 720px) - 120px));
+  pointer-events: none;
+}
+
 .diatonic-practice-table {
   width: 100%;
   min-width: 760px;
